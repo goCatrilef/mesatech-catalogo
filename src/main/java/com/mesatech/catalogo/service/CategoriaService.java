@@ -5,22 +5,33 @@ import com.mesatech.catalogo.model.Categoria;
 import com.mesatech.catalogo.model.Prioridad;
 import com.mesatech.catalogo.repository.CategoriaRepository;
 import com.mesatech.catalogo.repository.PrioridadRepository;
+import com.mesatech.catalogo.kafka.EventPublisher;
+import com.mesatech.catalogo.kafka.PrioridadEventos.PrioridadRenombrada;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class CategoriaService {
 
     private final CategoriaRepository categoriaRepository;
     private final PrioridadRepository prioridadRepository;
+    private final EventPublisher eventPublisher;
+    private final String topicoPrioridad;
 
-    public CategoriaService(CategoriaRepository categoriaRepository, PrioridadRepository prioridadRepository) {
+    public CategoriaService(CategoriaRepository categoriaRepository, PrioridadRepository prioridadRepository,
+                            EventPublisher eventPublisher,
+                            @Value("${app.kafka.topics.prioridad-renombrada}") String topicoPrioridad) {
         this.categoriaRepository = categoriaRepository;
         this.prioridadRepository = prioridadRepository;
+        this.eventPublisher = eventPublisher;
+        this.topicoPrioridad = topicoPrioridad;
     }
 
     /** Guarda la categoria en el RDS de Catalogo. Al retornar, la transaccion ya esta confirmada (commit). */
@@ -65,18 +76,38 @@ public class CategoriaService {
     @Transactional
     public Prioridad crearPrioridad(PrioridadRequest request) {
         Prioridad prioridad = new Prioridad();
+        String nombreAnterior = prioridad.getNombre();
         prioridad.setNombre(request.nombre().trim());
         prioridad.setTiempoRespuestaHoras(request.tiempoRespuestaHoras());
-        return prioridadRepository.save(prioridad);
+        Prioridad guardada = prioridadRepository.save(prioridad);
+        // Evento Kafka (key = id de la prioridad) solo si el nombre cambio. Lleva el nombre tal como lo escribio el usuario,
+        // para que el consumidor distinga una correccion de formato (mayusculas/espacios) de un cambio real.
+        if (!request.nombre().equals(nombreAnterior)) {
+            String eventId = UUID.randomUUID().toString();
+            PrioridadRenombrada ev = new PrioridadRenombrada(eventId, guardada.getId(), nombreAnterior,
+                    request.nombre(), Instant.now());
+            eventPublisher.publicar(topicoPrioridad, String.valueOf(guardada.getId()), eventId, ev.aJson());
+        }
+        return guardada;
     }
 
     @Transactional
     public Prioridad actualizarPrioridad(Long id, PrioridadRequest request) {
         Prioridad prioridad = prioridadRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Prioridad " + id + " no encontrada"));
+        String nombreAnterior = prioridad.getNombre();
         prioridad.setNombre(request.nombre().trim());
         prioridad.setTiempoRespuestaHoras(request.tiempoRespuestaHoras());
-        return prioridadRepository.save(prioridad);
+        Prioridad guardada = prioridadRepository.save(prioridad);
+        // Evento Kafka (key = id de la prioridad) solo si el nombre cambio. Lleva el nombre tal como lo escribio el usuario,
+        // para que el consumidor distinga una correccion de formato (mayusculas/espacios) de un cambio real.
+        if (!request.nombre().equals(nombreAnterior)) {
+            String eventId = UUID.randomUUID().toString();
+            PrioridadRenombrada ev = new PrioridadRenombrada(eventId, guardada.getId(), nombreAnterior,
+                    request.nombre(), Instant.now());
+            eventPublisher.publicar(topicoPrioridad, String.valueOf(guardada.getId()), eventId, ev.aJson());
+        }
+        return guardada;
     }
 
     @Transactional
