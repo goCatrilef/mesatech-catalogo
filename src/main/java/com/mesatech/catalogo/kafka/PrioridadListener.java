@@ -1,5 +1,6 @@
 package com.mesatech.catalogo.kafka;
 
+import org.springframework.kafka.support.KafkaUtils;
 import com.mesatech.catalogo.kafka.PrioridadEventos.PrioridadRenombrada;
 import com.mesatech.catalogo.service.RevisionPrioridadService;
 import jakarta.validation.Valid;
@@ -30,7 +31,7 @@ public class PrioridadListener {
                                      @Header(KafkaHeaders.OFFSET) long offset,
                                      @Header(KafkaHeaders.RECEIVED_KEY) String key) {
         String resultado = service.procesar(ev, topico, particion, offset, key);
-        operacionLog.info(campos("evento", "CONSUMO", "grupo", "revision", "topico", topico,
+        operacionLog.info(campos("evento", "CONSUMO", "grupo", String.valueOf(KafkaUtils.getConsumerGroupId()), "topico", topico,
                 "particion", particion, "offset", offset, "key", key, "eventId", ev.eventId(),
                 "resultado", resultado == null ? "DUPLICADO_IGNORADO" : "PROCESADO", "decision", resultado));
     }
